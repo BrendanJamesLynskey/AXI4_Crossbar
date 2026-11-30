@@ -53,20 +53,18 @@ module tb_audit_xbar_handshake;
                $sformatf("drops=%0d payload_changes=%0d", mon_aw.drops, mon_aw.changes));
         // --- read address. axi_r_path drives ar_lock from an always @* with no inputs, which Icarus never
         // evaluates (lock stays X); force the constant the RTL assigns so the arbiter behaves as in other simulators.
-        force dut.u_r_path.ar_lock = 2'b00 | {(N_SLAVES+1){1'b0}};
         s_arready[0] = 0;
         m_arvalid = 2'b11; m_araddr_flat = {32'h0000_0240, 32'h0000_0140}; m_arid_flat = {4'd4, 4'd3};
         repeat (6) begin @(posedge clk); #1 $display("AR v=%b addr=%h m_arready=%b", s_arvalid[0], s_araddr_flat[31:0], m_arready); end
         result("xbar_ar_stable_under_contention", mon_ar.drops == 0 && mon_ar.changes == 0,
                $sformatf("drops=%0d payload_changes=%0d", mon_ar.drops, mon_ar.changes));
         // --- WLAST vs AWLEN: AWLEN=3 (4 beats) but WLAST on beat 1; a checking fabric would flag or ignore it
-        release dut.u_r_path.ar_lock;
         srst = 1; m_arvalid = '0; repeat (2) @(posedge clk); srst = 0; @(posedge clk);
         s_awready = '1; m_awvalid = 2'b01; m_awaddr_flat = {32'h0, 32'h0000_0300}; m_awlen_flat = {8'd0, 8'd3}; m_awid_flat = 8'h01;
         @(posedge clk); #1 m_awvalid = 0;
         m_wvalid = 2'b01; m_wlast = 2'b01; @(posedge clk); #1 m_wvalid = 0; m_wlast = 0; @(posedge clk); #1;
         result("xbar_wlast_checked_against_awlen", dut.u_w_path.w_state_flat[1:0] != 2'b11,
-               $sformatf("master0 write FSM state=%0d after WLAST on beat 1 of 4 (3=RESP, i.e. burst accepted as complete)", dut.u_w_path.w_state_flat[1:0]));
+               $sformatf("master0 write FSM state=%0d after WLAST on beat 1 of 4 (3=RESP would mean the early WLAST was accepted as complete; 2=W_FIX is the checked path)", dut.u_w_path.w_state_flat[1:0]));
         $display("fails=%0d", fails); $finish;
     end
 endmodule

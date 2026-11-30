@@ -64,8 +64,30 @@ FAIL=$((FAIL + F))
 
 # Crossbar Top
 echo "--- axi_xbar_top ---"
-iverilog -g2012 -o sim_xbar.vvp $RTL_DIR/axi_xbar_pkg.sv $RTL_DIR/axi_addr_decoder.sv $RTL_DIR/axi_arbiter.sv $RTL_DIR/axi_err_slave.sv $RTL_DIR/axi_w_path.sv $RTL_DIR/axi_r_path.sv $RTL_DIR/axi_xbar_top.sv $TB_DIR/axi_slave_bfm.sv $TB_DIR/tb_axi_xbar_top.sv
-OUTPUT=$(timeout 300 vvp sim_xbar.vvp 2>&1)
+iverilog -g2012 -o sim_xbar.vvp $RTL_DIR/axi_xbar_pkg.sv $RTL_DIR/axi_addr_decoder.sv $RTL_DIR/axi_arbiter.sv $RTL_DIR/axi_err_slave.sv $RTL_DIR/axi_w_path.sv $RTL_DIR/axi_r_path.sv $RTL_DIR/axi_xbar_top.sv $TB_DIR/axi_slave_bfm.sv tb/common/axi_protocol_checker.sv $TB_DIR/tb_axi_xbar_top.sv
+OUTPUT=$(timeout 300 vvp sim_xbar.vvp 2>&1 </dev/null)
+echo "$OUTPUT"
+P=$(echo "$OUTPUT" | grep -c "\[PASS\]" || true)
+F=$(echo "$OUTPUT" | grep -c "\[FAIL\]" || true)
+PASS=$((PASS + P))
+FAIL=$((FAIL + F))
+
+
+
+# WLAST vs AWLEN (axi_w_path beat counter, SLVERR on mismatch)
+echo "--- WLAST / AWLEN check ---"
+iverilog -g2012 -o sim_wlast.vvp $RTL_DIR/axi_xbar_pkg.sv $RTL_DIR/axi_addr_decoder.sv $RTL_DIR/axi_arbiter.sv $RTL_DIR/axi_err_slave.sv $RTL_DIR/axi_r_path.sv $RTL_DIR/axi_w_path.sv $RTL_DIR/axi_xbar_top.sv tb/common/axi_protocol_checker.sv $TB_DIR/tb_axi_wlast_check.sv
+OUTPUT=$(timeout 300 vvp sim_wlast.vvp 2>&1 </dev/null)
+echo "$OUTPUT"
+P=$(echo "$OUTPUT" | grep -c "\[PASS\]" || true)
+F=$(echo "$OUTPUT" | grep -c "\[FAIL\]" || true)
+PASS=$((PASS + P))
+FAIL=$((FAIL + F))
+
+# Audit (30 Nov 2026): VALID/payload stability under contention, WLAST vs AWLEN
+echo "--- audit: handshake stability ---"
+iverilog -g2012 -o sim_audit.vvp $RTL_DIR/axi_xbar_pkg.sv $RTL_DIR/axi_addr_decoder.sv $RTL_DIR/axi_arbiter.sv $RTL_DIR/axi_err_slave.sv $RTL_DIR/axi_r_path.sv $RTL_DIR/axi_w_path.sv $RTL_DIR/axi_xbar_top.sv tb/audit/axi_chan_mon.sv tb/audit/tb_audit_xbar_handshake.sv
+OUTPUT=$(timeout 300 vvp sim_audit.vvp 2>&1 </dev/null | grep -v "^AR")
 echo "$OUTPUT"
 P=$(echo "$OUTPUT" | grep -c "\[PASS\]" || true)
 F=$(echo "$OUTPUT" | grep -c "\[FAIL\]" || true)

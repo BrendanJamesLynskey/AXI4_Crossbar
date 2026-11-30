@@ -63,7 +63,13 @@ module axi_r_path
     wire [NS1*N_MASTERS-1:0]    ar_grant_flat;
     wire [NS1*MSTR_IDX_W-1:0]  ar_grant_idx_flat;
     wire [NS1-1:0]              ar_grant_valid;
-    reg  [NS1-1:0]              ar_lock;
+    wire [NS1-1:0]              ar_lock = '0;   // arbiter lock unused: grant is held by ar_hold_* below
+    // Grant hold: once an AR is presented to a slave and not accepted, keep the same
+    // master (and so the same payload) until the handshake (AXI4 A3.2.1).
+    reg  [NS1-1:0]              ar_hold_valid;
+    reg  [NS1*MSTR_IDX_W-1:0]   ar_hold_idx_flat;
+    reg  [NS1-1:0]              ar_eff_valid;
+    reg  [NS1*MSTR_IDX_W-1:0]   ar_eff_idx_flat;
 
     genvar gs;
     generate
@@ -89,9 +95,22 @@ module axi_r_path
     // Lock: no lock for read path (each AR is independent)
     always @(*) begin
         integer s;
-        for (s = 0; s < NS1; s = s + 1)
-            ar_lock[s] = 1'b0;
+        for (s = 0; s < NS1; s = s + 1) begin
+            ar_eff_valid[s] = ar_hold_valid[s] || ar_grant_valid[s];
+            ar_eff_idx_flat[s*MSTR_IDX_W +: MSTR_IDX_W] = ar_hold_valid[s] ?
+                ar_hold_idx_flat[s*MSTR_IDX_W +: MSTR_IDX_W] :
+                ar_grant_idx_flat[s*MSTR_IDX_W +: MSTR_IDX_W];
+        end
     end
+
+    always_ff @(posedge clk)
+        if (srst) begin
+            ar_hold_valid    <= '0;
+            ar_hold_idx_flat <= '0;
+        end else begin
+            ar_hold_valid    <= s_arvalid & ~s_arready;
+            ar_hold_idx_flat <= ar_eff_idx_flat;
+        end
 
     // ---- Build arbiter request vectors ----
     always @(*) begin
@@ -121,8 +140,8 @@ module axi_r_path
             m_arready[m_int] = 1'b0;
 
         for (s = 0; s < NS1; s = s + 1) begin
-            if (ar_grant_valid[s]) begin
-                m_int = ar_grant_idx_flat[s*MSTR_IDX_W +: MSTR_IDX_W];
+            if (ar_eff_valid[s]) begin
+                m_int = ar_eff_idx_flat[s*MSTR_IDX_W +: MSTR_IDX_W];
                 s_arvalid[s]                        = m_arvalid[m_int];
                 s_arid_flat[s*SID_W +: SID_W]       = {m_int[MSTR_IDX_W-1:0], m_arid_flat[m_int*ID_W +: ID_W]};
                 s_araddr_flat[s*ADDR_W +: ADDR_W]    = m_araddr_flat[m_int*ADDR_W +: ADDR_W];

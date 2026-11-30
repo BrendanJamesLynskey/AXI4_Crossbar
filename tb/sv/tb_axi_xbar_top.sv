@@ -194,9 +194,11 @@ module tb_axi_xbar_top;
         m_awburst_flat[m*2 +: 2] = BURST_INCR;
         m_awsize_flat[m*3 +: 3] = 3'b010;
 
+        // handshake is sampled AT the clock edge (READY as the DUT sees it), VALID held until then
         timeout = 0;
-        while (!m_awready[m] && timeout < 200) begin tick(1); timeout++; end
-        tick(1); m_awvalid[m] = 0;
+        @(posedge clk);
+        while (!m_awready[m] && timeout < 200) begin @(posedge clk); timeout++; end
+        #1; m_awvalid[m] = 0;
 
         for (i = 0; i <= len; i++) begin
             m_wvalid[m] = 1;
@@ -204,8 +206,9 @@ module tb_axi_xbar_top;
             m_wstrb_flat[m*STRB_W +: STRB_W] = {STRB_W{1'b1}};
             m_wlast[m] = (i == len);
             timeout = 0;
-            while (!m_wready[m] && timeout < 200) begin tick(1); timeout++; end
-            tick(1);
+            @(posedge clk);
+            while (!m_wready[m] && timeout < 200) begin @(posedge clk); timeout++; end
+            #1;
         end
         m_wvalid[m] = 0; m_wlast[m] = 0;
 
@@ -236,8 +239,9 @@ module tb_axi_xbar_top;
         m_arsize_flat[m*3 +: 3] = 3'b010;
 
         timeout = 0;
-        while (!m_arready[m] && timeout < 200) begin tick(1); timeout++; end
-        tick(1); m_arvalid[m] = 0;
+        @(posedge clk);
+        while (!m_arready[m] && timeout < 200) begin @(posedge clk); timeout++; end
+        #1; m_arvalid[m] = 0;
 
         m_rready[m] = 1;
         timeout = 0;
@@ -256,6 +260,44 @@ module tb_axi_xbar_top;
         end
         m_rready[m] = 0;
     endtask
+
+    // ---- AXI protocol checkers (tb/common/axi_protocol_checker.sv) ----
+    // Master side: one per master port.  Slave side: one per slave port.
+    genvar gc;
+    generate
+        for (gc = 0; gc < N_MASTERS; gc = gc + 1) begin : gen_mchk
+            axi_protocol_checker #(.AW_PW(ID_W+ADDR_W+8+3+2), .W_PW(DATA_W+STRB_W+1), .B_PW(ID_W+2),
+                                   .AR_PW(ID_W+ADDR_W+8+3+2), .R_PW(ID_W+DATA_W+2+1), .NAME("master"), .IDX(gc)) u_chk (
+                .clk(clk), .rst(srst),
+                .awvalid(m_awvalid[gc]), .awready(m_awready[gc]),
+                .awpayload({m_awid_flat[gc*ID_W +: ID_W], m_awaddr_flat[gc*ADDR_W +: ADDR_W], m_awlen_flat[gc*8 +: 8], m_awsize_flat[gc*3 +: 3], m_awburst_flat[gc*2 +: 2]}),
+                .awlen(m_awlen_flat[gc*8 +: 8]),
+                .wvalid(m_wvalid[gc]), .wready(m_wready[gc]),
+                .wpayload({m_wdata_flat[gc*DATA_W +: DATA_W], m_wstrb_flat[gc*STRB_W +: STRB_W], m_wlast[gc]}), .wlast(m_wlast[gc]),
+                .bvalid(m_bvalid[gc]), .bready(m_bready[gc]), .bpayload({m_bid_flat[gc*ID_W +: ID_W], m_bresp_flat[gc*2 +: 2]}),
+                .arvalid(m_arvalid[gc]), .arready(m_arready[gc]),
+                .arpayload({m_arid_flat[gc*ID_W +: ID_W], m_araddr_flat[gc*ADDR_W +: ADDR_W], m_arlen_flat[gc*8 +: 8], m_arsize_flat[gc*3 +: 3], m_arburst_flat[gc*2 +: 2]}),
+                .arlen(m_arlen_flat[gc*8 +: 8]),
+                .rvalid(m_rvalid[gc]), .rready(m_rready[gc]),
+                .rpayload({m_rid_flat[gc*ID_W +: ID_W], m_rdata_flat[gc*DATA_W +: DATA_W], m_rresp_flat[gc*2 +: 2], m_rlast[gc]}), .rlast(m_rlast[gc]));
+        end
+        for (gc = 0; gc < N_SLAVES; gc = gc + 1) begin : gen_schk
+            axi_protocol_checker #(.AW_PW(SID_W+ADDR_W+8+3+2), .W_PW(DATA_W+STRB_W+1), .B_PW(SID_W+2),
+                                   .AR_PW(SID_W+ADDR_W+8+3+2), .R_PW(SID_W+DATA_W+2+1), .NAME("slave"), .IDX(gc)) u_chk (
+                .clk(clk), .rst(srst),
+                .awvalid(s_awvalid[gc]), .awready(s_awready[gc]),
+                .awpayload({s_awid_flat[gc*SID_W +: SID_W], s_awaddr_flat[gc*ADDR_W +: ADDR_W], s_awlen_flat[gc*8 +: 8], s_awsize_flat[gc*3 +: 3], s_awburst_flat[gc*2 +: 2]}),
+                .awlen(s_awlen_flat[gc*8 +: 8]),
+                .wvalid(s_wvalid[gc]), .wready(s_wready[gc]),
+                .wpayload({s_wdata_flat[gc*DATA_W +: DATA_W], s_wstrb_flat[gc*STRB_W +: STRB_W], s_wlast[gc]}), .wlast(s_wlast[gc]),
+                .bvalid(s_bvalid[gc]), .bready(s_bready[gc]), .bpayload({s_bid_flat[gc*SID_W +: SID_W], s_bresp_flat[gc*2 +: 2]}),
+                .arvalid(s_arvalid[gc]), .arready(s_arready[gc]),
+                .arpayload({s_arid_flat[gc*SID_W +: SID_W], s_araddr_flat[gc*ADDR_W +: ADDR_W], s_arlen_flat[gc*8 +: 8], s_arsize_flat[gc*3 +: 3], s_arburst_flat[gc*2 +: 2]}),
+                .arlen(s_arlen_flat[gc*8 +: 8]),
+                .rvalid(s_rvalid[gc]), .rready(s_rready[gc]),
+                .rpayload({s_rid_flat[gc*SID_W +: SID_W], s_rdata_flat[gc*DATA_W +: DATA_W], s_rresp_flat[gc*2 +: 2], s_rlast[gc]}), .rlast(s_rlast[gc]));
+        end
+    endgenerate
 
     initial begin
         $dumpfile("tb_axi_xbar_top.vcd");
@@ -379,14 +421,16 @@ module tb_axi_xbar_top;
             m_awlen_flat[0 +: 8] = 0;
             m_awburst_flat[0 +: 2] = BURST_INCR;
             timeout = 0;
-            while (!m_awready[0] && timeout < 200) begin tick(1); timeout++; end
-            tick(1); m_awvalid[0] = 0;
+            @(posedge clk);
+            while (!m_awready[0] && timeout < 200) begin @(posedge clk); timeout++; end
+            #1; m_awvalid[0] = 0;
             m_wvalid[0] = 1; m_wlast[0] = 1;
             m_wdata_flat[0 +: DATA_W] = 32'hBAD0_0000;
             m_wstrb_flat[0 +: STRB_W] = 4'hF;
             timeout = 0;
-            while (!m_wready[0] && timeout < 200) begin tick(1); timeout++; end
-            tick(1); m_wvalid[0] = 0; m_wlast[0] = 0;
+            @(posedge clk);
+            while (!m_wready[0] && timeout < 200) begin @(posedge clk); timeout++; end
+            #1; m_wvalid[0] = 0; m_wlast[0] = 0;
             m_bready[0] = 1;
             timeout = 0;
             while (!m_bvalid[0] && timeout < 200) begin tick(1); timeout++; end
@@ -462,14 +506,14 @@ module tb_axi_xbar_top;
             m_awlen_flat[0 +: 8] = 8'd7; // 8-beat burst
             m_awburst_flat[0 +: 2] = BURST_INCR;
             timeout = 0;
-            while (!m_awready[0] && timeout < 50) begin tick(1); timeout++; end
-            tick(1); m_awvalid[0] = 0;
+            @(posedge clk);
+            while (!m_awready[0] && timeout < 50) begin @(posedge clk); timeout++; end
+            #1; m_awvalid[0] = 0;
             // Send 2 beats then reset
             m_wvalid[0] = 1; m_wdata_flat[0 +: DATA_W] = 32'h1; m_wstrb_flat[0 +: STRB_W] = 4'hF; m_wlast[0] = 0;
             tick(2);
             // Reset mid-burst
-            srst = 1; tick(3); srst = 0; tick(2);
-            m_wvalid[0] = 0; m_wlast[0] = 0;
+            srst = 1; m_wvalid[0] = 0; m_wlast[0] = 0; tick(3); srst = 0; tick(2);
             // After reset, try a clean write
             master_write(0, 32'h0000_0B00, 4'd2, 8'd0, 32'hAFAF_AFAF);
             begin
@@ -508,6 +552,17 @@ module tb_axi_xbar_top;
             else fail("test_stress_random", "data mismatch");
         end
 
+        // protocol checker verdict (any [AXI-CHK] line above is also a failure)
+        begin : chk_verdict
+            int tot;
+            tot = 0;
+            tot += gen_mchk[0].u_chk.errors + gen_mchk[1].u_chk.errors;
+            tot += gen_schk[0].u_chk.errors + gen_schk[1].u_chk.errors + gen_schk[2].u_chk.errors + gen_schk[3].u_chk.errors;
+            gen_mchk[0].u_chk.report(); gen_mchk[1].u_chk.report();
+            gen_schk[0].u_chk.report(); gen_schk[1].u_chk.report();
+            if (tot == 0) pass("axi_protocol_checker (0 violations on all master and slave ports)");
+            else fail("axi_protocol_checker", $sformatf("%0d violations", tot));
+        end
         $display("\n=== Crossbar Top: %0d/%0d tests passed ===",
                  pass_count, pass_count + fail_count);
         if (fail_count > 0) $stop;

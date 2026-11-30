@@ -172,6 +172,23 @@ See [docs/waveform_notes.md](docs/waveform_notes.md) for key signals to probe.
 
 Tests cover: basic functionality, burst transfers (1–256 beats), arbitration fairness, write path locking, ID extension and stripping, backpressure propagation, cross-blocking absence, unmapped address DECERR, reset recovery, and random stress traffic.
 
+## AXI protocol audit fixes (30 Nov 2026)
+
+An audit found two AXI4 protocol bugs in the crossbar; both are fixed and covered by tests.
+
+| Bug | Fix | Test |
+|-----|-----|------|
+| The arbiter changed its grant while a request waited, so the slave-side AW/AR ID and address changed while VALID was high and READY low (A3.2.1). Also `ar_lock` was driven from an `always @(*)` with no inputs and stayed X in Icarus. | `axi_w_path` and `axi_r_path` register the granted master whenever the slave-side VALID is not accepted, and keep it until the handshake. `ar_lock` is now a constant `assign`. | [`tb/audit/tb_audit_xbar_handshake.sv`](tb/audit/tb_audit_xbar_handshake.sv) (`xbar_aw_stable_under_contention`, `xbar_ar_stable_under_contention`) |
+| WLAST was never checked against AWLEN. | `axi_w_path` counts beats from AWLEN. **Choice: respond with SLVERR, never deadlock.** The slave always sees a legal burst: WLAST to the slave is generated from the count; an early WLAST is padded with zero-strobe beats (no memory write), a missing WLAST is swallowed until it arrives; B is held back until then and returned as SLVERR. | [`tb/sv/tb_axi_wlast_check.sv`](tb/sv/tb_axi_wlast_check.sv), [`tb/audit/tb_audit_xbar_handshake.sv`](tb/audit/tb_audit_xbar_handshake.sv) (`xbar_wlast_checked_against_awlen`) |
+
+The existing testbench masters sampled READY just after the clock edge, which let VALID drop before READY; the master tasks in `tb_axi_xbar_top.sv` now hold VALID until the handshake at the clock edge.
+
+### AXI protocol checker
+
+[`tb/common/axi_protocol_checker.sv`](tb/common/axi_protocol_checker.sv) is a reusable, passive checker (plain SystemVerilog, runs under Icarus). Per channel it checks VALID stable until READY, payload stable while VALID and not READY, and no VALID that depends on READY (heuristic: VALID moving in the same time step as a non-clock-edge READY change). For bursts it checks WLAST and RLAST on beat AWLEN+1 / ARLEN+1, matching W to AW and R to AR in order. It is instantiated on every master and slave port in `tb_axi_xbar_top.sv`; each violation prints a `[AXI-CHK]` line and fails the run. Run against the old RTL it reports the WLAST violations. CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs [`scripts/run_sv_tests.sh`](scripts/run_sv_tests.sh).
+
+Test counts (SystemVerilog): before 68 passed (plus 3 audit tests, 3 failing); after 77 passed, 0 failed (68 existing, 1 checker verdict, 5 WLAST, 3 audit). CocoTB: 41 of 41 still pass.
+
 ## File Structure
 
 ```
